@@ -1,6 +1,6 @@
 {
   "name": "@keyvigil/core",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "KeyVigil core: OpenID Connect discovery + JWKS normalization, key-lifecycle analysis (rotation, overlap, kid reuse, weak/stale keys, issuer drift), and Ed25519-signed, RFC 8785-canonical, hash-chained trust-state snapshots.",
   "license": "Apache-2.0",
   "author": "Zelfinberg Studios",
@@ -34,6 +34,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
+    },
+    "./x509": {
+      "types": "./dist/x509.d.ts",
+      "default": "./dist/x509.js"
     }
   },
   "files": [

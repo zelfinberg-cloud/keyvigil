@@ -8,7 +8,7 @@ const NAV = [
   { href: "/archive", label: "Public archive", icon: "M21 8v13H3V8M1 3h22v5H1zM10 12h4" },
   { href: "/verify", label: "Verify", icon: "M12 3 4 6v6c0 5 3.4 8.4 8 9 4.6-.6 8-4 8-9V6l-8-3Zm-3 9 2 2 4-4" },
   { href: "/settings", label: "Settings & billing", icon: "M15 7a4 4 0 1 1-3.9 4.9L4 19v2h3v-2h2v-2h2l1.1-1.1A4 4 0 0 1 15 7Zm1 2h.01" },
-  { href: "/revocation", label: "Revocation (preview)", icon: "M4 4h16v16H4zM4 9h16M9 4v16" }
+  { href: "/revocation", label: "Revocation", icon: "M4 4h16v16H4zM4 9h16M9 4v16" }
 ];
 
 function Icon({ d }: { d: string }) {

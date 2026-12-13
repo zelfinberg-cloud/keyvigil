@@ -96,10 +96,20 @@ test.describe.serial("KeyVigil web", () => {
     await shot(page, "settings");
   });
 
-  test("revocation preview roadmap", async ({ page, guard }) => {
+  test("revocation reality: per-CA lag chart, table and nav", async ({ page, guard }) => {
     void guard;
-    await page.goto("/revocation");
-    await expect(page.getByTestId("roadmap")).toBeVisible();
+    await page.goto("/dashboard");
+    await page.getByRole("link", { name: "Revocation" }).first().click();
+    await expect(page).toHaveURL(/\/revocation$/);
+    await expect(page.getByTestId("revocation-chart")).toBeVisible();
+    await expect(page.getByTestId("revocation-chart").locator("circle")).toHaveCount(11);
+    await expect(page.getByTestId("row-cobalt")).toContainText("SIMULATED");
+    await expect(page.getByTestId("row-cobalt")).toContainText("46.67 h");
+    await expect(page.getByTestId("row-cobalt")).toContainText("+24 h");
+    await expect(page.getByTestId("row-aurora")).toContainText("fresh");
+    await expect(page.getByTestId("kpi-chains")).toContainText("All verify");
+    await expect(page.getByText(/simulated/i).first()).toBeVisible();
+    await shot(page, "revocation");
   });
 
   test("mobile: responsive issuer page", async ({ page, guard }) => {

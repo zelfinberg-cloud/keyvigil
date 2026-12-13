@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildAlertPayload, crlPublicationLag, REVOCATION_ROADMAP, ruleMatches, signWebhook, verifyWebhookSignature, type AlertRule, type TrustEvent } from "../src/index.js";
+import { buildAlertPayload, crlPublicationLag, ruleMatches, signWebhook, verifyWebhookSignature, type AlertRule, type TrustEvent } from "../src/index.js";
 
 const ev: TrustEvent = { type: "short_overlap", severity: "critical", at: "2026-11-26T06:00:00.000Z", seq: 178, kid: "ct-b2", title: "Hard cut-over", detail: "zero overlap" };
 const rule: AlertRule = { id: "r1", name: "Rotation risk", issuer: "*", events: ["short_overlap", "kid_reuse"], min_severity: "high", webhook_url: "https://hooks.example/kv", enabled: true };
@@ -37,6 +37,5 @@ describe("revocation preview", () => {
     expect(crlPublicationLag({ this_update: "2026-12-01T00:00:00Z", next_update: "2026-12-08T00:00:00Z", observed_at: "2026-12-01T06:30:00Z" })).toEqual({ publication_lag_hours: 6.5, overdue: false, headroom_hours: 161.5 });
     expect(crlPublicationLag({ this_update: "2026-12-01T00:00:00Z", next_update: "2026-12-02T00:00:00Z", observed_at: "2026-12-03T00:00:00Z" }).overdue).toBe(true);
     expect(() => crlPublicationLag({ this_update: "x", next_update: "y", observed_at: "z" })).toThrow();
-    expect(REVOCATION_ROADMAP.length).toBeGreaterThan(2);
   });
 });

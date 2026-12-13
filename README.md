@@ -50,14 +50,14 @@ node packages/cli/dist/index.js watch https://your-tenant.okta.com/oauth2/defaul
 node packages/cli/dist/index.js verify .keyvigil/*
 ```
 
-Once published, the same commands run via `npx @keyvigil/cli` (the packages are npm-ready at 0.1.0 but **not yet published**).
+Once published, the same commands run via `npx @keyvigil/cli` (the packages are npm-ready at 0.2.0 but **not yet published**).
 
 ### GitHub Action
 
 ```yaml
 - uses: actions/cache@v4
   with: { path: .keyvigil, key: keyvigil-${{ github.run_id }}, restore-keys: keyvigil- }
-- uses: zelfinberg-cloud/keyvigil/packages/action@v0.1.0
+- uses: zelfinberg-cloud/keyvigil/packages/action@v0.2.0
   with:
     issuers: |
       https://login.microsoftonline.com/<tenant>/v2.0
@@ -84,6 +84,27 @@ jwks_uri ───────────────────────�
 - **Health grade** (A–F) uses the events in the trailing 30 days; fetch failures are shown but do not count against key hygiene.
 - **Alerts** emit `keyvigil.alert.v1` JSON with `KeyVigil-Signature: t=<unix>,v1=<hex HMAC-SHA256(secret, "t.body")>`. The web demo only previews payloads; it never delivers them.
 
+## Revocation Reality (v0.2)
+
+How fast does certificate revocation actually propagate? KeyVigil parses CRLs (and recorded OCSP responses), derives freshness metrics, and keeps them in the **same kind of signed, hash-chained history** as the OIDC snapshots (`keyvigil.revocation.v1`; same Ed25519 + RFC 8785 signing, same `prev_sha256` chain, same key ids).
+
+```bash
+# One snapshot per observation; files are always allowed, URLs only with KEYVIGIL_LIVE_POLLING=true (public https hosts)
+keyvigil revocation snapshot --ca "Example CA" --crl issuing.crl --issuer-cert ca.pem
+keyvigil revocation snapshot --ca "Example CA" --crl issuing.crl --ocsp response.der
+keyvigil revocation report --fail-on-stale        # verifies the chain, then prints lag / stale / overdue / OCSP
+```
+
+| Metric | Definition |
+|---|---|
+| Observed publication lag | `observed_at` of the first snapshot listing a serial minus its stated revocation date. An **upper bound** (the CRL may have appeared between two polls). Serials already present in the first CRL we saw are **baseline** and excluded. |
+| Stated publication lag | the first listing CRL's `thisUpdate` minus the revocation date (the CA's own delay) |
+| Stale CRL | observation time is past the served CRL's `nextUpdate`; `stale_now` applies the same test at report time |
+| Overdue refresh | a new CRL whose `thisUpdate` is later than the previous CRL's `nextUpdate` (reported with hours late); CRLs whose `thisUpdate` goes backwards are counted as regressions |
+| OCSP freshness | `thisUpdate`/`nextUpdate` of a **recorded** response evaluated at observation time (validity window, age, headroom) |
+
+CRL and OCSP DER are parsed by a small bounds-checked reader in `@keyvigil/core` (no new dependencies; Node's X509 API has no CRL parser). CRL signatures are checked against an issuer certificate with Node's X509/crypto in `@keyvigil/core/x509`. Snapshots embed the raw DER and the verifier **recomputes** the CRL state, OCSP data and metrics from it, so a re-signed or edited report is still caught. The web page and all tests use CRLs and OCSP responses generated with openssl for three fictional CAs (`scripts/gen-revocation-fixtures.mjs`, outputs committed in `packages/core/fixtures/revocation`).
+
 ## Web app
 
 | | |
@@ -96,7 +117,7 @@ jwks_uri ───────────────────────�
 - Self-hosted on SQLite (`node:sqlite`) behind a repository interface. CSP with nonces, same-origin CSRF checks, strict JSON parsing and rate limiting.
 - **Live polling is opt-in** (`KEYVIGIL_LIVE_POLLING=true`). Only public `https` hosts are accepted; add `KEYVIGIL_ADMIN_TOKEN` to require a bearer token for adding and polling issuers.
 - **Billing** uses Paddle and returns `503 BILLING_NOT_CONFIGURED` until `PADDLE_API_KEY`, `PADDLE_WEBHOOK_SECRET` and the price ids are set.
-- **Revocation Reality** (`/revocation`) is a preview: a CRL publication-lag function and a roadmap.
+- **Revocation Reality** (`/revocation`): per-CA publication-lag chart and tables, stale CRLs, late refreshes and OCSP freshness for three **simulated, fictional CAs** (see below).
 
 | Variable | Purpose |
 |---|---|
@@ -111,10 +132,11 @@ jwks_uri ───────────────────────�
 
 | Path | What |
 |---|---|
-| `packages/core` | Normalization, analysis, snapshots, verification, alerts, simulation (`@keyvigil/core`) |
+| `packages/core` | Normalization, analysis, snapshots, verification, alerts, simulation, CRL/OCSP parsing and revocation metrics (`@keyvigil/core`) |
 | `packages/cli` | `keyvigil` CLI and mock OIDC provider (`@keyvigil/cli`) |
 | `packages/action` | GitHub Action (bundled `dist/index.js`) |
 | `apps/web` | Next.js web app |
+| `scripts` | Demo script and the openssl revocation-fixture generator |
 | `artifacts` | Retina screenshots (2880×1800) |
 
 ## Development
@@ -131,7 +153,7 @@ pnpm audit       # 0 known vulnerabilities at release
 - No built-in scheduler: run the CLI from cron, the GitHub Action on a schedule, or call `POST /api/v1/issuers/:slug/poll`.
 - The SSRF guard rejects private, loopback and link-local literal hosts and `localhost`/`.internal` names, but does not pin DNS resolution (DNS rebinding is not covered). Run live polling with egress controls.
 - The web app is single-tenant. Webhook delivery is not implemented in the web app (payload previews only); the CLI can POST signed webhooks.
-- Revocation Reality is a stub with a roadmap.
+- Revocation Reality: every number in the web app is **simulated** (fictional CAs). It has not been run against real CAs. Live OCSP *querying* is not implemented: OCSP responses are read from recorded files (or fetched from a URL you give it, under the live flag); there is no request builder. OCSP response signatures are not verified; CRL signatures are verified only when you pass `--issuer-cert`. Delta CRLs, indirect CRLs, partitioned/IDP CRLs and CCADB discovery are not supported, and the SSRF guard has the same DNS caveat as above. Large real CRLs (hundreds of thousands of entries) make large snapshots because the raw DER and the serial list are stored in every snapshot. Observed lag is bounded by your polling interval.
 - A signed history proves what this observer saw and when it says it saw it; it does not prove the provider served the same document to everyone.
 
 ## License

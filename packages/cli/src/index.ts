@@ -4,13 +4,14 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import {
-  analyzeSnapshots, atLeast, buildAlertPayload, buildSnapshot, computeHealth, demoSigningKey, describeKey, diffStates, generateKeyPair, generateSimHistory,
+  analyzeSnapshots, assertPublicHttpsUrl, buildRevocationSnapshot, fetchDer, livePollingEnabled, REVOCATION_SCHEMA, reportCa, verifyRevocationChain, type BytesFetch, type CaRevocationReport, type RevocationSnapshot,
+  atLeast, buildAlertPayload, buildSnapshot, computeHealth, demoSigningKey, describeKey, diffStates, generateKeyPair, generateSimHistory,
   keyId, normalizeIssuer, probeIssuer, publicKeyFromPrivate, SEVERITIES, signWebhook, SIM_ISSUERS, SNAPSHOT_SCHEMA, verifyChain, verifySnapshot,
   type FetchLike, type Policy, type Severity, type SnapshotBundle, type TrustEvent
 } from "@keyvigil/core";
 import { startMockServer } from "./mock.js";
 
-export const VERSION = "0.1.0";
+export const VERSION = "0.2.0";
 export const EXIT = { OK: 0, FINDINGS: 1, USAGE: 2, CONFIG: 3 } as const;
 
 const HELP = "keyvigil - OAuth 2.0 / OpenID Connect signing-key lifecycle monitor\n\n" +
@@ -21,9 +22,13 @@ const HELP = "keyvigil - OAuth 2.0 / OpenID Connect signing-key lifecycle monito
   "  keyvigil diff <before.json> <after.json> [--fail-on high] [--json]\n" +
   "  keyvigil verify <snapshot.json|history-dir...> [--trust kv1_...,kv1_...] [--json]\n" +
   "  keyvigil history <history-dir> [--json]\n" +
+  "  keyvigil revocation snapshot --ca NAME --crl <file|https-url> [--ocsp <file|https-url>] [--issuer-cert ca.pem]\n" +
+  "                 [--dir .keyvigil/revocation] [--key .keyvigil/key.json] [--simulated] [--json]\n" +
+  "  keyvigil revocation report [<dir>...] [--dir .keyvigil/revocation] [--now ISO] [--trust kv1_...] [--fail-on-stale] [--json]\n" +
   "  keyvigil keygen [--out .keyvigil/key.json]\n" +
   "  keyvigil mock [--port 3390] [--day 0]          local mock OIDC provider with simulated rotations\n" +
   "  keyvigil demo [--out examples/simulated]       write signed, simulated fixture histories\n\n" +
+  "Revocation URLs are fetched only when KEYVIGIL_LIVE_POLLING=true (public https hosts only); files are always allowed.\n" +
   "Policy flags (watch, diff, history): --min-overlap-hours 48 --max-key-age-days 180 --min-rsa-bits 2048\n\n" +
   "Exit codes: 0 ok - 1 findings at/above --fail-on or invalid snapshot - 2 usage error - 3 network/config error";
 
@@ -107,6 +112,35 @@ async function takeSnapshot(issuerIn: string, io: Io, opts: { allowHttp: boolean
   return buildSnapshot({ issuer, observedAt: io.now().toISOString(), simulated: false, source: probe.source, discovery: probe.discovery, jwks: probe.jwks, prev: opts.prev }, opts.privateKey);
 }
 
+
+const slugOf = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 80) || "ca";
+
+export function loadRevocationHistory(dir: string): RevocationSnapshot[] {
+  if (!existsSync(dir)) return [];
+  return readdirSync(dir).filter((f) => /^\d+\.json$/.test(f)).sort().map((f) => readJson(join(dir, f)) as RevocationSnapshot).filter((s) => s && s.schema === REVOCATION_SCHEMA).sort((a, b) => a.seq - b.seq);
+}
+
+const isUrl = (s: string) => /^[a-z][a-z0-9+.-]*:\/\//i.test(s);
+
+async function loadDer(src: string, io: Io): Promise<Uint8Array> {
+  if (!isUrl(src)) return new Uint8Array(readFileSync(resolve(io.cwd, src)));
+  if (!livePollingEnabled(io.env)) throw new UsageError("Live fetching is off. Set KEYVIGIL_LIVE_POLLING=true to fetch " + src + " (public https hosts only), or pass a local file.");
+  assertPublicHttpsUrl(src);
+  return fetchDer(src, { fetch: io.fetch as unknown as BytesFetch | undefined });
+}
+
+function printRevocationReport(io: Io, r: CaRevocationReport) {
+  const h = (x: number | null) => (x === null ? "n/a" : x + "h");
+  io.out(r.ca + (r.simulated ? "  [SIMULATED FIXTURE]" : "") + "  " + (r.chain_valid === null ? "" : r.chain_valid ? "VALID chain" : "INVALID chain") + "  " + r.snapshots + " snapshots, " + r.distinct_crls + " distinct CRLs");
+  const l = r.observed_lag;
+  io.out("  publication lag (observed)  n=" + l.count + "  median " + h(l.median_hours) + "  p95 " + h(l.p95_hours) + "  max " + h(l.max_hours) + "   (baseline serials excluded: " + r.serials.filter((s) => s.baseline).length + ")");
+  io.out("  publication lag (stated)    n=" + r.stated_lag.count + "  median " + h(r.stated_lag.median_hours) + "  p95 " + h(r.stated_lag.p95_hours) + "  max " + h(r.stated_lag.max_hours));
+  io.out("  stale CRL observations      " + r.stale_observations + (r.stale_observations ? " (max " + r.max_stale_hours + "h past nextUpdate)" : "") + "   stale now: " + (r.stale_now === null ? "n/a" : r.stale_now ? "YES (" + r.stale_now_hours + "h)" : "no"));
+  io.out("  overdue refreshes           " + r.overdue_refreshes.length + r.overdue_refreshes.map((o) => "  [" + o.overdue_hours + "h late: next " + o.previous_next_update + " -> new " + o.new_this_update + "]").join(""));
+  if (r.regressions) io.out("  CRL regressions             " + r.regressions);
+  if (r.ocsp) io.out("  OCSP " + r.ocsp.cert_status + " serial " + r.ocsp.serial + "  age " + h(r.ocsp.age_hours) + " of " + h(r.ocsp.validity_hours) + "  " + (r.ocsp.fresh ? "fresh" : "STALE"));
+}
+
 async function postWebhook(url: string, secret: string | undefined, body: string, io: Io) {
   const headers: Record<string, string> = { "content-type": "application/json", "user-agent": "keyvigil/" + VERSION };
   if (secret) headers["keyvigil-signature"] = signWebhook(body, secret, Math.floor(io.now().getTime() / 1000));
@@ -131,6 +165,90 @@ export async function main(argv: string[], io: Io = defaultIo): Promise<number> 
       return EXIT.OK;
     }
     switch (cmd) {
+      case "revocation": {
+        const [sub, ...rrest] = rest;
+        if (sub === "snapshot") {
+          const { values } = parseArgs({ args: rrest, options: { ca: { type: "string" }, crl: { type: "string" }, ocsp: { type: "string" }, "issuer-cert": { type: "string" }, dir: { type: "string" }, key: { type: "string" }, simulated: { type: "boolean" }, json: { type: "boolean" } } });
+          if (!values.ca) throw new UsageError("revocation snapshot needs --ca NAME.");
+          if (!values.crl && !values.ocsp) throw new UsageError("revocation snapshot needs --crl and/or --ocsp.");
+          const rootDir = resolve(io.cwd, values.dir ?? ".keyvigil/revocation");
+          const key = loadOrCreateKey(resolve(io.cwd, values.key ?? ".keyvigil/key.json"), io);
+          const dir = join(rootDir, slugOf(values.ca));
+          const hist = loadRevocationHistory(dir);
+          let error: string | null = null;
+          let crlDer: Uint8Array | null = null;
+          let ocspDer: Uint8Array | null = null;
+          let signature_verified: boolean | null = null;
+          try {
+            if (values.crl) crlDer = await loadDer(values.crl, io);
+            if (values.ocsp) ocspDer = await loadDer(values.ocsp, io);
+          } catch (e) {
+            if (e instanceof UsageError) throw e;
+            error = "fetch: " + (e as Error).message;
+          }
+          if (!error && crlDer && values["issuer-cert"]) {
+            const { verifyCrlSignature } = await import("@keyvigil/core/x509");
+            try {
+              signature_verified = verifyCrlSignature(crlDer, readFileSync(resolve(io.cwd, values["issuer-cert"]), "utf8"));
+            } catch (e) {
+              signature_verified = false;
+              error = "crl signature: " + (e as Error).message;
+            }
+            if (signature_verified === false && !error) error = "crl signature: does not verify against the issuer certificate";
+          }
+          let snap: RevocationSnapshot;
+          const source = { crl_url: values.crl && isUrl(values.crl) ? values.crl : null, ocsp_url: values.ocsp && isUrl(values.ocsp) ? values.ocsp : null, error, signature_verified };
+          const prev = hist[hist.length - 1] ?? null;
+          try {
+            snap = buildRevocationSnapshot({ ca: values.ca, observedAt: io.now().toISOString(), simulated: !!values.simulated, source, crlDer: error ? null : crlDer, ocspDer: error ? null : ocspDer, prev }, key.privateKey);
+          } catch (e) {
+            snap = buildRevocationSnapshot({ ca: values.ca, observedAt: io.now().toISOString(), simulated: !!values.simulated, source: { ...source, error: "parse: " + (e as Error).message }, prev }, key.privateKey);
+          }
+          writeJson(join(dir, String(snap.seq).padStart(8, "0") + ".json"), snap);
+          if (values.json) io.out(JSON.stringify(snap, null, 2));
+          else {
+            io.out("revocation snapshot " + snap.snapshot_id + " seq " + snap.seq + " -> " + dir);
+            if (snap.crl) io.out("  CRL " + snap.crl.revoked_count + " revoked, thisUpdate " + snap.crl.this_update + ", nextUpdate " + (snap.crl.next_update ?? "none") + (snap.metrics.crl_stale ? "  STALE" : ""));
+            if (snap.ocsp) io.out("  OCSP " + snap.ocsp.cert_status + " serial " + snap.ocsp.serial + ", thisUpdate " + snap.ocsp.this_update + (snap.metrics.ocsp_fresh ? "  fresh" : "  STALE"));
+          }
+          if (snap.source.error) {
+            io.err("error recorded: " + snap.source.error);
+            return EXIT.CONFIG;
+          }
+          return EXIT.OK;
+        }
+        if (sub === "report") {
+          const { values, positionals } = parseArgs({ args: rrest, allowPositionals: true, options: { dir: { type: "string" }, now: { type: "string" }, trust: { type: "string" }, "fail-on-stale": { type: "boolean" }, json: { type: "boolean" } } });
+          const roots = (positionals.length ? positionals : [values.dir ?? ".keyvigil/revocation"]).map((p) => resolve(io.cwd, p));
+          const now = values.now ?? io.now().toISOString();
+          if (Number.isNaN(Date.parse(now))) throw new UsageError("--now must be an ISO timestamp.");
+          const trustedKeyIds = values.trust ? values.trust.split(",").map((s) => s.trim()).filter(Boolean) : undefined;
+          const dirs: string[] = [];
+          for (const r of roots) {
+            if (!existsSync(r)) throw new UsageError("Not found: " + r);
+            if (loadRevocationHistory(r).length) dirs.push(r);
+            else for (const d of readdirSync(r).sort()) if (statSync(join(r, d)).isDirectory() && loadRevocationHistory(join(r, d)).length) dirs.push(join(r, d));
+          }
+          if (!dirs.length) throw new UsageError("No revocation snapshots found. Create some with: keyvigil revocation snapshot --ca NAME --crl FILE");
+          let bad = false;
+          const reports: CaRevocationReport[] = [];
+          for (const d of dirs) {
+            const hist = loadRevocationHistory(d);
+            const chain = await verifyRevocationChain(hist, { trustedKeyIds });
+            const rep = reportCa(hist, now, chain.valid);
+            reports.push(rep);
+            if (!chain.valid) bad = true;
+            if (values["fail-on-stale"] && (rep.stale_now || rep.stale_observations > 0)) bad = true;
+            if (!values.json) {
+              printRevocationReport(io, rep);
+              for (const br of chain.breaks) io.out("  seq " + br.seq + ": " + br.reason);
+            }
+          }
+          if (values.json) io.out(JSON.stringify(reports, null, 2));
+          return bad ? EXIT.FINDINGS : EXIT.OK;
+        }
+        throw new UsageError("revocation needs a subcommand: snapshot | report.");
+      }
       case "keygen": {
         const { values } = parseArgs({ args: rest, options: { out: { type: "string" } } });
         const path = resolve(io.cwd, values.out ?? ".keyvigil/key.json");

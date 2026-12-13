@@ -35,7 +35,7 @@ describe("keyvigil CLI", () => {
     expect(h.text()).toContain("keyvigil watch <issuer...>");
     const v = io(dir);
     expect(await main(["--version"], v.io)).toBe(0);
-    expect(v.text()).toBe("0.1.0");
+    expect(v.text()).toBe("0.2.0");
   });
   it("creates a signing key and refuses to overwrite it", async () => {
     const k = io(dir);
@@ -146,7 +146,66 @@ describe("keyvigil CLI", () => {
     const bin = fileURLToPath(new URL("../dist/index.js", import.meta.url));
     if (!existsSync(bin)) return;
     const r = spawnSync(process.execPath, [bin, "--version"], { encoding: "utf8" });
-    expect(r.stdout.trim()).toBe("0.1.0");
+    expect(r.stdout.trim()).toBe("0.2.0");
+  });
+});
+
+describe("revocation commands", () => {
+  const fixtures = fileURLToPath(new URL("../../core/fixtures/revocation/cobalt/", import.meta.url));
+  const crl = (i: number) => join(fixtures, "crl-" + i + ".crl");
+  const steps: [number, string][] = [[0, "2026-12-01T00:40:00.000Z"], [1, "2026-12-02T00:40:00.000Z"], [2, "2026-12-03T00:40:00.000Z"], [2, "2026-12-04T08:00:00.000Z"], [3, "2026-12-05T00:40:00.000Z"]];
+  it("snapshots fixture CRLs into a signed chain and reports lag, stale CRLs and overdue refreshes", async () => {
+    const d = mkdtempSync(join(tmpdir(), "kv-rev-cli-"));
+    for (const [i, now] of steps) {
+      const o = io(d, now);
+      expect(await main(["revocation", "snapshot", "--ca", "Cobalt Sim Authority CA", "--crl", crl(i), "--issuer-cert", join(fixtures, "ca.crt"), "--simulated"], o.io)).toBe(0);
+      expect(o.text()).toContain("revoked, thisUpdate");
+    }
+    const rep = io(d, "2026-12-05T01:00:00.000Z");
+    expect(await main(["revocation", "report"], rep.io)).toBe(0);
+    expect(rep.text()).toContain("[SIMULATED FIXTURE]  VALID chain");
+    expect(rep.text()).toMatch(/publication lag \(observed\)  n=4  median 22\.67h .* max 46\.67h/);
+    expect(rep.text()).toContain("stale CRL observations      1 (max 8h past nextUpdate)");
+    expect(rep.text()).toContain("24h late");
+    expect(await main(["revocation", "report", "--fail-on-stale"], io(d).io)).toBe(1);
+    const j = io(d, "2026-12-05T01:00:00.000Z");
+    await main(["revocation", "report", "--json"], j.io);
+    const parsed = JSON.parse(j.text());
+    expect(parsed[0].observed_lag.max_hours).toBe(46.67);
+    expect(parsed[0].chain_valid).toBe(true);
+    // tamper: drop a revoked serial from the derived CRL state of snapshot 1
+    const f = join(d, ".keyvigil/revocation/cobalt-sim-authority-ca/00000001.json");
+    const s = JSON.parse(readFileSync(f, "utf8"));
+    s.crl.revoked.pop();
+    writeFileSync(f, JSON.stringify(s));
+    const bad = io(d);
+    expect(await main(["revocation", "report"], bad.io)).toBe(1);
+    expect(bad.text()).toContain("INVALID chain");
+  });
+  it("rejects a CRL that does not verify against the supplied issuer certificate", async () => {
+    const d = mkdtempSync(join(tmpdir(), "kv-rev-cli-"));
+    const other = fileURLToPath(new URL("../../core/fixtures/revocation/aurora/ca.crt", import.meta.url));
+    const o = io(d);
+    expect(await main(["revocation", "snapshot", "--ca", "Cobalt", "--crl", crl(0), "--issuer-cert", other], o.io)).toBe(3);
+    expect(o.errText()).toContain("crl signature");
+  });
+  it("keeps live fetching off by default and public-https-only when enabled", async () => {
+    const d = mkdtempSync(join(tmpdir(), "kv-rev-cli-"));
+    expect(await main(["revocation", "snapshot", "--ca", "X", "--crl", "https://crl.example.com/a.crl"], io(d).io)).toBe(2);
+    const calls: string[] = [];
+    const base = io(d);
+    const on = { ...base.io, env: { KEYVIGIL_LIVE_POLLING: "true" }, fetch: (async (u: string) => { calls.push(u); return { ok: true, status: 200, arrayBuffer: async () => new Uint8Array(readFileSync(crl(0))).buffer }; }) as never };
+    expect(await main(["revocation", "snapshot", "--ca", "X", "--crl", "https://crl.example.com/a.crl"], on)).toBe(0);
+    expect(calls).toEqual(["https://crl.example.com/a.crl"]);
+    const priv = io(d);
+    expect(await main(["revocation", "snapshot", "--ca", "X", "--crl", "https://127.0.0.1/a.crl"], { ...priv.io, env: { KEYVIGIL_LIVE_POLLING: "true" } })).toBe(3);
+    expect(calls).toHaveLength(1);
+  });
+  it("validates usage", async () => {
+    const d = mkdtempSync(join(tmpdir(), "kv-rev-cli-"));
+    expect(await main(["revocation"], io(d).io)).toBe(2);
+    expect(await main(["revocation", "snapshot", "--crl", crl(0)], io(d).io)).toBe(2);
+    expect(await main(["revocation", "report"], io(d).io)).toBe(2);
   });
 });
 

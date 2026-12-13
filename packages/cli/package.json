@@ -1,6 +1,6 @@
 {
   "name": "@keyvigil/cli",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "KeyVigil CLI: snapshot, watch, diff and verify OAuth 2.0 / OpenID Connect signing-key lifecycle with signed, hash-chained trust-state history.",
   "license": "Apache-2.0",
   "author": "Zelfinberg Studios",

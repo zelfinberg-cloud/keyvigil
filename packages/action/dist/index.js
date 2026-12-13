@@ -1900,15 +1900,18 @@ function signBytes(message, privateKey) {
 // ../core/dist/snapshot.js
 var SNAPSHOT_SCHEMA = "keyvigil.snapshot.v1";
 var PROBE_NAME = "keyvigil";
-var PROBE_VERSION = "0.1.0";
+var PROBE_VERSION = "0.2.0";
 function keyId(publicKey) {
   return "kv1_" + sha256Hex(base64urlDecodeStrict(publicKey, 32)).slice(0, 16);
 }
 function snapshotSha256(b) {
   return sha256Canonical(withoutSignature(b));
 }
+function signingInputFor(schema, b) {
+  return utf8Encode(schema + "\n" + canonicalize2(withoutSignature(b)));
+}
 function signingInput(b) {
-  return utf8Encode(SNAPSHOT_SCHEMA + "\n" + canonicalize2(withoutSignature(b)));
+  return signingInputFor(SNAPSHOT_SCHEMA, b);
 }
 function buildSnapshot(input, privateKey) {
   const publicKey = publicKeyFromPrivate(privateKey);

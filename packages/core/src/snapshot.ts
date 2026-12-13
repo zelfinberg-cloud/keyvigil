@@ -7,7 +7,7 @@ import type { TrustState } from "./types.js";
 
 export const SNAPSHOT_SCHEMA = "keyvigil.snapshot.v1";
 export const PROBE_NAME = "keyvigil";
-export const PROBE_VERSION = "0.1.0";
+export const PROBE_VERSION = "0.2.0";
 
 export interface SnapshotSource {
   discovery_url: string;
@@ -48,8 +48,13 @@ export function snapshotSha256(b: object): string {
   return sha256Canonical(withoutSignature(b));
 }
 
+/** Signing input shared by every keyvigil signed artifact: schema + newline + JCS(body without signature). */
+export function signingInputFor(schema: string, b: object): Uint8Array {
+  return utf8Encode(schema + "\n" + canonicalize(withoutSignature(b)));
+}
+
 function signingInput(b: object): Uint8Array {
-  return utf8Encode(SNAPSHOT_SCHEMA + "\n" + canonicalize(withoutSignature(b)));
+  return signingInputFor(SNAPSHOT_SCHEMA, b);
 }
 
 export interface BuildSnapshotInput {
