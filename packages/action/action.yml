@@ -1,0 +1,43 @@
+name: "KeyVigil OIDC Key Lifecycle Monitor"
+description: "Snapshot OpenID Connect issuers (discovery + JWKS), keep a signed hash-chained history, and fail on risky key rotations, kid reuse, weak keys or issuer drift."
+author: "Zelfinberg Studios"
+branding:
+  icon: "key"
+  color: "green"
+inputs:
+  issuers:
+    description: "Issuer URLs to monitor, one per line or comma-separated (e.g. https://your-tenant.okta.com/oauth2/default)."
+    required: true
+  history-dir:
+    description: "Directory holding the per-issuer snapshot chains. Persist it with actions/cache or commit it."
+    required: false
+    default: ".keyvigil"
+  signing-key:
+    description: "Base64url Ed25519 private key (pass a secret). If empty an ephemeral key is generated for this run."
+    required: false
+  fail-on:
+    description: "Fail the step when a new event is at or above this severity: critical | high | medium | low | info | none."
+    required: false
+    default: "high"
+  min-overlap-hours:
+    description: "Minimum overlap between a successor key appearing and the old key retiring."
+    required: false
+    default: "48"
+  max-key-age-days:
+    description: "Flag keys observed for longer than this many days."
+    required: false
+    default: "180"
+  allow-http:
+    description: "Allow http:// issuers (local mock servers only)."
+    required: false
+    default: "false"
+outputs:
+  findings:
+    description: "Number of new events at or above fail-on."
+  worst-severity:
+    description: "Highest severity among new events (empty when none)."
+  events-json:
+    description: "Path of a JSON file with all new events."
+runs:
+  using: "node24"
+  main: "dist/index.js"

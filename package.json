@@ -1,0 +1,26 @@
+{
+  "name": "keyvigil",
+  "version": "0.1.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "packageManager": "pnpm@10.34.6",
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "scripts": {
+    "build": "pnpm -r --workspace-concurrency=1 build",
+    "test": "pnpm -r --workspace-concurrency=1 test",
+    "typecheck": "pnpm -r typecheck",
+    "test:e2e": "pnpm --filter @keyvigil/web test:e2e",
+    "dev": "pnpm --filter @keyvigil/web dev",
+    "start": "pnpm --filter @keyvigil/web start",
+    "audit:security": "pnpm audit --audit-level=high",
+    "demo:cli": "bash scripts/demo-cli.sh",
+    "demo:mock": "node packages/cli/dist/index.js mock --port 3390"
+  },
+  "devDependencies": {
+    "@types/node": "24.10.1",
+    "typescript": "5.9.3",
+    "vitest": "5.1.2"
+  }
+}

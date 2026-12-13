@@ -1,0 +1,59 @@
+{
+  "name": "@keyvigil/core",
+  "version": "0.1.0",
+  "description": "KeyVigil core: OpenID Connect discovery + JWKS normalization, key-lifecycle analysis (rotation, overlap, kid reuse, weak/stale keys, issuer drift), and Ed25519-signed, RFC 8785-canonical, hash-chained trust-state snapshots.",
+  "license": "Apache-2.0",
+  "author": "Zelfinberg Studios",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/zelfinberg-cloud/keyvigil.git",
+    "directory": "packages/core"
+  },
+  "homepage": "https://github.com/zelfinberg-cloud/keyvigil/tree/main/packages/core#readme",
+  "bugs": {
+    "url": "https://github.com/zelfinberg-cloud/keyvigil/issues"
+  },
+  "keywords": [
+    "oidc",
+    "openid-connect",
+    "oauth2",
+    "jwks",
+    "jwk",
+    "key-rotation",
+    "identity",
+    "security",
+    "monitoring",
+    "ed25519",
+    "rfc8785",
+    "rfc7638"
+  ],
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "sideEffects": false,
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@noble/ed25519": "3.3.0",
+    "@noble/hashes": "2.5.0",
+    "canonicalize": "5.1.0"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

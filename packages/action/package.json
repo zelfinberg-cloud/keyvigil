@@ -1,0 +1,21 @@
+{
+  "name": "@keyvigil/action",
+  "version": "0.1.0",
+  "private": true,
+  "description": "GitHub Action: snapshot OIDC issuers, keep a signed hash-chained history and fail on risky key-lifecycle changes.",
+  "license": "Apache-2.0",
+  "author": "Zelfinberg Studios",
+  "type": "module",
+  "main": "dist/index.js",
+  "scripts": {
+    "build": "tsc -p tsconfig.json --noEmit && node scripts/bundle.mjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@keyvigil/core": "workspace:*"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2"
+  }
+}

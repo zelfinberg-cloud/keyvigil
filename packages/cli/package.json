@@ -1,0 +1,50 @@
+{
+  "name": "@keyvigil/cli",
+  "version": "0.1.0",
+  "description": "KeyVigil CLI: snapshot, watch, diff and verify OAuth 2.0 / OpenID Connect signing-key lifecycle with signed, hash-chained trust-state history.",
+  "license": "Apache-2.0",
+  "author": "Zelfinberg Studios",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/zelfinberg-cloud/keyvigil.git",
+    "directory": "packages/cli"
+  },
+  "homepage": "https://github.com/zelfinberg-cloud/keyvigil/tree/main/packages/cli#readme",
+  "bugs": {
+    "url": "https://github.com/zelfinberg-cloud/keyvigil/issues"
+  },
+  "keywords": [
+    "oidc",
+    "jwks",
+    "key-rotation",
+    "oauth2",
+    "openid-connect",
+    "cli",
+    "security",
+    "monitoring",
+    "okta",
+    "auth0",
+    "entra"
+  ],
+  "type": "module",
+  "bin": {
+    "keyvigil": "./dist/index.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json && node scripts/chmod.mjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@keyvigil/core": "workspace:*"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

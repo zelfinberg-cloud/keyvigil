@@ -1,0 +1,62 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  build-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - run: pnpm typecheck
+      - run: pnpm test
+      - name: Action bundle is up to date
+        run: git diff --exit-code packages/action/dist
+      - name: CLI end-to-end demo (mock OIDC provider, no network)
+        run: bash scripts/demo-cli.sh
+      - run: pnpm --filter @keyvigil/web exec playwright install --with-deps chromium
+      - run: pnpm test:e2e
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screenshots
+          path: artifacts/*.png
+  action:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @keyvigil/core --filter @keyvigil/cli build
+      - name: Start the mock OIDC provider (simulated issuers)
+        run: |
+          nohup node packages/cli/dist/index.js mock --port 3390 > /tmp/mock.log 2>&1 &
+          for i in $(seq 1 50); do curl -fsS http://127.0.0.1:3390/_sim >/dev/null && break; sleep 0.2; done
+      - name: Run the KeyVigil action against the mock provider
+        id: kv
+        uses: ./packages/action
+        with:
+          issuers: |
+            http://127.0.0.1:3390/northwind
+            http://127.0.0.1:3390/fabrikam
+          history-dir: .keyvigil-ci
+          allow-http: "true"
+          fail-on: none
+      - run: |
+          echo "findings=${{ steps.kv.outputs.findings }} worst=${{ steps.kv.outputs.worst-severity }}"
+          node packages/cli/dist/index.js verify .keyvigil-ci/*

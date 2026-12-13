@@ -1,0 +1,50 @@
+// Records the README demo video against a running production server (pnpm build && pnpm start on :3300).
+// node record-demo.mjs  -> artifacts/.rec/*.webm + log.json; then convert with ffmpeg (see README).
+import { chromium } from "@playwright/test";
+import { mkdirSync, writeFileSync } from "node:fs";
+const base = process.env.KV_BASE ?? "http://localhost:3300";
+const dir = new URL("../../artifacts/.rec/", import.meta.url).pathname;
+mkdirSync(dir, { recursive: true });
+// Warm the server (first request seeds the simulated archive) before recording starts.
+await fetch(base + "/dashboard");
+const browser = await chromium.launch();
+const ctx = await browser.newContext({ viewport: { width: 1280, height: 720 }, recordVideo: { dir, size: { width: 1280, height: 720 } } });
+const page = await ctx.newPage();
+const t0 = Date.now();
+const wait = (ms) => page.waitForTimeout(ms);
+const scrollBy = (dy, dur = 1100) => page.evaluate(async ([dy, dur]) => {
+  const start = window.scrollY, t = performance.now();
+  await new Promise((res) => { const step = (n) => { const p = Math.min(1, (n - t) / dur); const e = p < .5 ? 2*p*p : 1 - Math.pow(-2*p+2,2)/2; window.scrollTo(0, start + dy * e); p < 1 ? requestAnimationFrame(step) : res(); }; requestAnimationFrame(step); });
+}, [dy, dur]);
+const log = {};
+await page.goto(base + "/", { waitUntil: "networkidle" });
+await wait(300); log.contentStart = (Date.now() - t0) / 1000;
+await wait(3800);
+await page.getByTestId("cta-demo").click();
+await page.waitForURL(/dashboard/); await page.waitForLoadState("networkidle"); await wait(2400);
+await scrollBy(300); await wait(1800);
+await page.getByTestId("issuer-row").filter({ hasText: "Contoso" }).getByRole("link").first().click();
+await page.waitForURL(/issuers\/contoso/); await page.waitForLoadState("networkidle"); await wait(2600);
+await scrollBy(420); await wait(1800);
+await scrollBy(520, 1300); await wait(1600);
+await page.goto(base + "/diff/fabrikam?from=181&to=182", { waitUntil: "networkidle" }); await wait(2600);
+await scrollBy(480, 1300); await wait(1500);
+await page.goto(base + "/alerts", { waitUntil: "networkidle" }); await wait(1600);
+await page.getByTestId("rule").first().getByRole("button", { name: /payload/i }).click(); await wait(2200);
+await page.goto(base + "/verify", { waitUntil: "networkidle" }); await wait(900);
+await page.getByTestId("load-sample").click(); await wait(700);
+await page.getByTestId("verify").click();
+await page.locator('[data-testid="verify-result"][data-overall="VALID"]').waitFor(); await wait(2000);
+log.valid = await page.getByTestId("verify-status").innerText();
+await page.getByTestId("tamper").click(); await wait(600);
+await page.getByTestId("verify").click();
+await page.locator('[data-testid="verify-result"][data-overall="INVALID"]').waitFor(); await wait(2600);
+log.invalid = await page.getByTestId("verify-status").innerText();
+await page.goto(base + "/archive/woodgrove", { waitUntil: "networkidle" }); await wait(2200);
+await scrollBy(500, 1300); await wait(1500);
+log.total = (Date.now() - t0) / 1000;
+const vid = page.video();
+await ctx.close(); await browser.close();
+log.video = await vid.path();
+writeFileSync(dir + "log.json", JSON.stringify(log, null, 1));
+console.log(JSON.stringify(log, null, 1));

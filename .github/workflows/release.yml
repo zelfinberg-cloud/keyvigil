@@ -1,0 +1,42 @@
+name: Release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+  id-token: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          registry-url: https://registry.npmjs.org
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - run: pnpm test
+      - name: Publish @keyvigil/core and @keyvigil/cli (only when NPM_TOKEN is configured)
+        if: env.NPM_TOKEN != ''
+        run: |
+          pnpm --filter @keyvigil/core publish --access public --no-git-checks --provenance
+          pnpm --filter @keyvigil/cli publish --access public --no-git-checks --provenance
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+      - name: Skip npm publish
+        if: env.NPM_TOKEN == ''
+        run: echo "NPM_TOKEN not set - skipping npm publish."
+      - name: Attach the Action bundle and simulated fixture histories
+        run: |
+          gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1 || gh release create "${GITHUB_REF_NAME}" --generate-notes
+          cp packages/action/dist/index.js keyvigil-action-index.js
+          node packages/cli/dist/index.js demo --out simulated-histories
+          tar czf keyvigil-simulated-histories.tgz simulated-histories
+          gh release upload "${GITHUB_REF_NAME}" keyvigil-action-index.js keyvigil-simulated-histories.tgz --clobber
+        env:
+          GH_TOKEN: ${{ github.token }}
