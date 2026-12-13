@@ -59,4 +59,4 @@ jobs:
           fail-on: none
       - run: |
           echo "findings=${{ steps.kv.outputs.findings }} worst=${{ steps.kv.outputs.worst-severity }}"
-          node packages/cli/dist/index.js verify .keyvigil-ci/*
+          node packages/cli/dist/index.js verify .keyvigil-ci/*/
